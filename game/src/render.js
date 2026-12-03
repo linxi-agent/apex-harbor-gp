@@ -3,19 +3,21 @@
 // that image through the camera, then tire marks, cars, particles, the
 // start gantry and night headlights on top.
 
-import { ROAD_HALF_WIDTH, RUNOFF_WIDTH, seededRandom } from "./tracks.js";
+import { ROAD_HALF_WIDTH, RUNOFF_WIDTH, gridSlotPosition, seededRandom } from "./tracks.js";
 
 const PRERENDER_SCALE = 2;
-export const CAR_LENGTH = 5.2;
-export const CAR_WIDTH = 2.5;
+// Visual car size only: physics uses its own CAR_RADIUS in physics.js,
+// so a slightly larger sprite never changes collisions or handling.
+export const CAR_LENGTH = 6.1;
+export const CAR_WIDTH = 2.9;
 
 export function createCamera() {
-  return { x: 0, y: 0, scale: 5 };
+  return { x: 0, y: 0, scale: 5.9 };
 }
 
 export function updateCamera(camera, car, dt) {
   const speed = Math.hypot(car.vx, car.vy);
-  const targetScale = 5.6 - Math.min(1, speed / 65) * 1.5;
+  const targetScale = 6.3 - Math.min(1, speed / 65) * 1.5;
   camera.scale += (targetScale - camera.scale) * Math.min(1, dt * 2.5);
   const lookX = car.x + car.vx * 0.55;
   const lookY = car.y + car.vy * 0.55;
@@ -27,7 +29,7 @@ export function updateCamera(camera, car, dt) {
 export function snapCamera(camera, car) {
   camera.x = car.x;
   camera.y = car.y;
-  camera.scale = 5;
+  camera.scale = 5.9;
 }
 
 export function buildTrackCanvas(track) {
@@ -43,6 +45,7 @@ export function buildTrackCanvas(track) {
   drawRunoffAndRoad(ctx, track);
   drawKerbs(ctx, track);
   drawRoadMarkings(ctx, track);
+  drawStartAreaDetail(ctx, track);
   drawStartLine(ctx, track);
   drawBrakingBoards(ctx, track);
   drawScenery(ctx, track);
@@ -65,11 +68,11 @@ export function stampTireMarks(marks, car) {
   const cos = Math.cos(car.heading);
   const sin = Math.sin(car.heading);
   ctx.strokeStyle = car.surface === "road" ? "rgba(18,18,20,0.5)" : "rgba(60,45,25,0.35)";
-  ctx.lineWidth = 0.42;
+  ctx.lineWidth = 0.48;
   ctx.lineCap = "round";
-  for (const side of [-0.95, 0.95]) {
-    const wx = car.x - cos * 1.7 - sin * side;
-    const wy = car.y - sin * 1.7 + cos * side;
+  for (const side of [-1.12, 1.12]) {
+    const wx = car.x - cos * 2.0 - sin * side;
+    const wy = car.y - sin * 2.0 + cos * side;
     ctx.beginPath();
     ctx.moveTo(wx - car.vx * 0.03, wy - car.vy * 0.03);
     ctx.lineTo(wx, wy);
@@ -137,8 +140,18 @@ function drawRunoffAndRoad(ctx, track) {
   const theme = track.def.theme;
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
+  // Dark outer rim first so the circuit edge reads against any ground.
+  ctx.strokeStyle = "rgba(10,12,16,0.35)";
+  ctx.lineWidth = (ROAD_HALF_WIDTH + RUNOFF_WIDTH) * 2 + 1.6;
+  traceRoadPath(ctx, track, 0);
+  ctx.stroke();
   ctx.strokeStyle = theme.runoff;
   ctx.lineWidth = (ROAD_HALF_WIDTH + RUNOFF_WIDTH) * 2;
+  traceRoadPath(ctx, track, 0);
+  ctx.stroke();
+  // Lighter inner runoff band for a two-tone gravel trap.
+  ctx.strokeStyle = "rgba(255,255,255,0.10)";
+  ctx.lineWidth = (ROAD_HALF_WIDTH + RUNOFF_WIDTH * 0.45) * 2;
   traceRoadPath(ctx, track, 0);
   ctx.stroke();
   ctx.strokeStyle = theme.road;
@@ -158,13 +171,13 @@ function drawKerbs(ctx, track) {
   for (const side of [-1, 1]) {
     for (let i = 0; i < count; i += 2) {
       const s = samples[i];
-      if (Math.abs(s.curvature) < 0.006) continue;
+      if (Math.abs(s.curvature) < 0.003) continue;
       const next = samples[(i + 2) % count];
-      ctx.strokeStyle = Math.floor(i / 4) % 2 === 0 ? theme.kerbA : theme.kerbB;
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = Math.floor(i / 6) % 2 === 0 ? theme.kerbA : theme.kerbB;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(s.x + s.nx * side * (ROAD_HALF_WIDTH + 0.4), s.y + s.ny * side * (ROAD_HALF_WIDTH + 0.4));
-      ctx.lineTo(next.x + next.nx * side * (ROAD_HALF_WIDTH + 0.4), next.y + next.ny * side * (ROAD_HALF_WIDTH + 0.4));
+      ctx.moveTo(s.x + s.nx * side * (ROAD_HALF_WIDTH + 0.7), s.y + s.ny * side * (ROAD_HALF_WIDTH + 0.7));
+      ctx.lineTo(next.x + next.nx * side * (ROAD_HALF_WIDTH + 0.7), next.y + next.ny * side * (ROAD_HALF_WIDTH + 0.7));
       ctx.stroke();
     }
   }
@@ -172,15 +185,19 @@ function drawKerbs(ctx, track) {
 
 function drawRoadMarkings(ctx, track) {
   const theme = track.def.theme;
-  ctx.strokeStyle = theme.roadEdge;
-  ctx.lineWidth = 0.35;
-  for (const side of [-1, 1]) {
-    traceRoadPath(ctx, track, side * (ROAD_HALF_WIDTH - 0.5));
-    ctx.stroke();
+  // Dark underlay then bright edge lines, so the road edge stays crisp
+  // on both light gravel and dark night asphalt.
+  for (const [style, width] of [["rgba(8,10,14,0.55)", 1.05], [theme.roadEdge, 0.6]]) {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    for (const side of [-1, 1]) {
+      traceRoadPath(ctx, track, side * (ROAD_HALF_WIDTH - 0.55));
+      ctx.stroke();
+    }
   }
-  ctx.strokeStyle = "rgba(255,255,255,0.5)";
-  ctx.lineWidth = 0.3;
-  ctx.setLineDash([4, 5]);
+  ctx.strokeStyle = "rgba(255,255,255,0.65)";
+  ctx.lineWidth = 0.45;
+  ctx.setLineDash([5, 4]);
   traceRoadPath(ctx, track, 0);
   ctx.stroke();
   ctx.setLineDash([]);
@@ -189,19 +206,77 @@ function drawRoadMarkings(ctx, track) {
 export function drawStartLine(ctx, track) {
   const s = track.samples[0];
   const cols = 8;
-  const rows = 4;
+  const rows = 6;
   const cellW = (ROAD_HALF_WIDTH * 2) / cols;
-  const cellL = 1.35;
+  const cellL = 2.3;
+  const bandL = cellL * rows;
   ctx.save();
   ctx.translate(s.x, s.y);
   ctx.rotate(Math.atan2(s.ty, s.tx));
+  // Bright frame so the checkered band pops at screenshot size.
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(-bandL / 2 - 0.7, -ROAD_HALF_WIDTH - 0.7, bandL + 1.4, ROAD_HALF_WIDTH * 2 + 1.4);
+  ctx.fillStyle = "#0b0d11";
+  ctx.fillRect(-bandL / 2 - 0.35, -ROAD_HALF_WIDTH - 0.35, bandL + 0.7, ROAD_HALF_WIDTH * 2 + 0.7);
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      ctx.fillStyle = (r + c) % 2 === 0 ? "#f5f5f5" : "#16181d";
-      ctx.fillRect(-cellL * rows / 2 + r * cellL, -ROAD_HALF_WIDTH + c * cellW, cellL, cellW);
+      ctx.fillStyle = (r + c) % 2 === 0 ? "#ffffff" : "#101216";
+      ctx.fillRect(-bandL / 2 + r * cellL, -ROAD_HALF_WIDTH + c * cellW, cellL, cellW);
     }
   }
+  // Yellow edge stripes framing the band.
+  ctx.fillStyle = "#ffd23c";
+  ctx.fillRect(-bandL / 2 - 0.7, -ROAD_HALF_WIDTH - 0.7, 0.7, ROAD_HALF_WIDTH * 2 + 1.4);
+  ctx.fillRect(bandL / 2, -ROAD_HALF_WIDTH - 0.7, 0.7, ROAD_HALF_WIDTH * 2 + 1.4);
   ctx.restore();
+}
+
+function drawStartAreaDetail(ctx, track) {
+  const { samples, count } = track;
+  // Painted grid boxes behind the line, one per start slot.
+  ctx.strokeStyle = "rgba(248,250,252,0.85)";
+  ctx.lineWidth = 0.4;
+  for (let slot = 0; slot < 8; slot++) {
+    const slotPos = gridSlotPosition(track, slot);
+    const s = samples[slotPos.sampleIndex];
+    ctx.save();
+    ctx.translate(slotPos.x, slotPos.y);
+    ctx.rotate(Math.atan2(s.ty, s.tx));
+    ctx.strokeRect(-3.6, -2.1, 7.2, 4.2);
+    ctx.restore();
+  }
+  // Tire stacks guarding both ends of the start straight.
+  for (const idx of [3, count - 6]) {
+    const s = samples[idx];
+    for (const side of [-1, 1]) {
+      const x = s.x + s.nx * side * (ROAD_HALF_WIDTH + 2.4);
+      const y = s.y + s.ny * side * (ROAD_HALF_WIDTH + 2.4);
+      for (let k = 0; k < 3; k++) {
+        ctx.fillStyle = k === 2 ? "#f4f6f8" : "#1c2027";
+        ctx.beginPath();
+        ctx.arc(x, y - k * 0.55, 1.35 - k * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  // Checkered flag poles flanking the finish line.
+  const s0 = samples[0];
+  for (const side of [-1, 1]) {
+    const x = s0.x + s0.nx * side * (ROAD_HALF_WIDTH + 2.6);
+    const y = s0.y + s0.ny * side * (ROAD_HALF_WIDTH + 2.6);
+    ctx.strokeStyle = "#e8edf4";
+    ctx.lineWidth = 0.35;
+    ctx.beginPath();
+    ctx.moveTo(x, y + 3.4);
+    ctx.lineTo(x, y - 3.4);
+    ctx.stroke();
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 4; c++) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? "#ffffff" : "#101216";
+        ctx.fillRect(x + 0.2 + c * 0.85, y - 3.4 + r * 0.85, 0.85, 0.85);
+      }
+    }
+  }
 }
 
 function drawBrakingBoards(ctx, track) {
@@ -369,6 +444,11 @@ function drawGrandstand(ctx, track) {
   ctx.fillRect(-26, -6, 52, 12);
   ctx.fillStyle = track.def.theme.night ? "#2e3d68" : "#aeb9c6";
   ctx.fillRect(-26, -6, 52, 3);
+  ctx.strokeStyle = "rgba(10,14,22,0.4)";
+  ctx.lineWidth = 0.4;
+  ctx.strokeRect(-26, -6, 52, 12);
+  ctx.fillStyle = "#e33f36";
+  ctx.fillRect(-26, 4.6, 52, 1.4);
   const rand = seededRandom(77);
   const colors = ["#e33f36", "#f2b21b", "#2b6fd6", "#f4f6f8", "#2fae5f"];
   for (let i = 0; i < 130; i++) {
@@ -414,16 +494,16 @@ export function drawCar(ctx, car) {
   if (car.isPlayer) {
     ctx.save();
     ctx.translate(car.x, car.y);
-    ctx.strokeStyle = "rgba(255,210,60,0.9)";
-    ctx.lineWidth = 0.35;
+    ctx.strokeStyle = "rgba(255,210,60,0.95)";
+    ctx.lineWidth = 0.42;
     ctx.beginPath();
-    ctx.arc(0, 0, 4.1, 0, Math.PI * 2);
+    ctx.arc(0, 0, 4.9, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = "#ffd23c";
     ctx.beginPath();
-    ctx.moveTo(0, -5.6);
-    ctx.lineTo(1.1, -4.2);
-    ctx.lineTo(-1.1, -4.2);
+    ctx.moveTo(0, -6.7);
+    ctx.lineTo(1.3, -5.0);
+    ctx.lineTo(-1.3, -5.0);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -432,11 +512,11 @@ export function drawCar(ctx, car) {
 
 function drawWheels(ctx, car) {
   ctx.fillStyle = "#14161a";
-  const wheelW = 0.55;
-  const wheelL = 1.05;
+  const wheelW = 0.62;
+  const wheelL = 1.2;
   const positions = [
-    [1.75, -1.05, true], [1.75, 1.05, true],
-    [-1.75, -1.05, false], [-1.75, 1.05, false],
+    [2.05, -1.22, true], [2.05, 1.22, true],
+    [-2.05, -1.22, false], [-2.05, 1.22, false],
   ];
   for (const [wx, wy, front] of positions) {
     ctx.save();
@@ -451,8 +531,8 @@ function drawCarBody(ctx, def) {
   const L = CAR_LENGTH / 2;
   const W = CAR_WIDTH / 2;
   ctx.fillStyle = def.body;
-  ctx.strokeStyle = "rgba(0,0,0,0.35)";
-  ctx.lineWidth = 0.14;
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.lineWidth = 0.22;
   ctx.beginPath();
   if (def.silhouette === "prototype") {
     ctx.moveTo(L, 0);
@@ -513,6 +593,19 @@ function drawCarBody(ctx, def) {
   ctx.beginPath();
   ctx.ellipse(L * 0.62, -W * 0.3, L * 0.22, W * 0.22, 0.4, 0, Math.PI * 2);
   ctx.fill();
+  // Headlights and tail lights so the car's facing reads at a glance.
+  ctx.fillStyle = "#fff3b0";
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(L * 0.88, side * W * 0.52, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = "#e33f36";
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(-L * 0.92, side * W * 0.55, 0.26, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 export function drawGantry(ctx, track) {
@@ -521,22 +614,51 @@ export function drawGantry(ctx, track) {
   ctx.translate(s.x, s.y);
   ctx.rotate(Math.atan2(s.ty, s.tx));
   const span = ROAD_HALF_WIDTH + 3.4;
-  ctx.fillStyle = "#2b3342";
-  ctx.fillRect(-0.9, -span - 1, 1.8, 2);
-  ctx.fillRect(-0.9, span - 1, 1.8, 2);
-  ctx.fillStyle = "#f4f6f8";
-  ctx.fillRect(-2.2, -span, 4.4, span * 2);
+  // Truss posts with diagonal braces and foot plates.
+  ctx.fillStyle = "#232b38";
+  ctx.fillRect(-1.3, -span - 1.6, 2.6, 3.2);
+  ctx.fillRect(-1.3, span - 1.6, 2.6, 3.2);
+  ctx.strokeStyle = "#3c4a5f";
+  ctx.lineWidth = 0.4;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(-1.1, side * (span + 1.2));
+    ctx.lineTo(1.1, side * (span - 1.2));
+    ctx.moveTo(1.1, side * (span + 1.2));
+    ctx.lineTo(-1.1, side * (span - 1.2));
+    ctx.stroke();
+  }
+  // Banner beam: dark outline, white face, checkered top band.
+  ctx.fillStyle = "#0e1420";
+  ctx.fillRect(-3.1, -span - 0.3, 6.2, span * 2 + 0.6);
+  ctx.fillStyle = "#f8fafc";
+  ctx.fillRect(-2.8, -span, 5.6, span * 2);
+  const checkCell = (span * 2) / 14;
+  for (let c = 0; c < 14; c++) {
+    ctx.fillStyle = c % 2 === 0 ? "#101216" : "#ffffff";
+    ctx.fillRect(-2.8, -span + c * checkCell, 1.0, checkCell);
+  }
   ctx.fillStyle = "#16263f";
-  ctx.font = "bold 2.3px Arial";
+  ctx.font = "bold 2.35px Arial";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.save();
+  ctx.translate(-0.1, 0);
   ctx.rotate(-Math.PI / 2);
   ctx.fillText("APEX HARBOR GP", 0, 0);
   ctx.restore();
   ctx.fillStyle = "#e33f36";
-  ctx.fillRect(-2.2, -span, 4.4, 0.9);
-  ctx.fillRect(-2.2, span - 0.9, 4.4, 0.9);
+  ctx.fillRect(-2.8, -span, 5.6, 0.8);
+  ctx.fillRect(-2.8, span - 0.8, 5.6, 0.8);
+  // Start lights row on the banner's leading edge.
+  ctx.fillStyle = "#141a24";
+  ctx.fillRect(1.55, -4.4, 1.2, 8.8);
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = "#e33f36";
+    ctx.beginPath();
+    ctx.arc(2.15, -3.2 + i * 1.6, 0.52, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 }
 

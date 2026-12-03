@@ -176,7 +176,9 @@ function gameLoop(timestamp) {
   }
   if (game.screen === "race" && game.race) {
     handleRaceKeys();
-    if (!game.paused && game.race.phase !== "finished") {
+    // handleRaceKeys may have left the race (Esc on the results screen
+    // returns to the menu and clears game.race), so re-check before use.
+    if (!game.paused && game.race && game.race.phase !== "finished") {
       game.accumulator += dt;
       let steps = 0;
       while (game.accumulator >= STEP && steps < 4) {
@@ -242,15 +244,17 @@ function setupShotMode(name) {
   game.particles = staged.particles;
   game.trackImage = buildTrackCanvas(game.race.track);
   snapCamera(game.camera, game.race.player);
-  // Frame the cover shot so the gantry sits in view behind the player car.
+  // Frame the cover shot on the finish line: the player has just crossed
+  // it, so centre the camera a little past the line with the checkered
+  // band, gantry and the chasing pack all in frame.
   if (name === "cover") {
-    const p = game.race.player;
-    game.camera.x = p.x - Math.cos(p.heading) * 14;
-    game.camera.y = p.y - Math.sin(p.heading) * 14;
-    game.camera.scale = 4.1;
+    const s0 = game.race.track.samples[0];
+    game.camera.x = s0.x + s0.tx * 24;
+    game.camera.y = s0.y + s0.ty * 24;
+    game.camera.scale = 6.8;
   }
-  if (name === "drift") game.camera.scale = 5.2;
-  if (name === "night") game.camera.scale = 4.8;
+  if (name === "drift") game.camera.scale = 6.4;
+  if (name === "night") game.camera.scale = 6.0;
   game.screen = "race";
 }
 

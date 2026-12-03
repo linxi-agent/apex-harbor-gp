@@ -79,15 +79,16 @@ export function stageCoverShot() {
     }
     prepareAutopilot(race);
     const hooks = makeHooks(marks, particles);
-    // Run until the player crosses into lap 2 and is on the start straight
-    // with the gantry in frame, at full speed.
+    // Run until the player has just crossed into lap 2: freeze a few
+    // metres past the checkered line at full speed, with the pack still
+    // bunched on the line behind and the leader just ahead.
     let guard = 0;
     while (guard < 60 * 420) {
       stepWithAutopilot(race, hooks);
       guard++;
       const p = race.player;
       const speed = Math.hypot(p.vx, p.vy);
-      if (p.lap >= 2 && p.sampleIndex > 18 && p.sampleIndex < 46 && speed > 38 && p.position <= 5) break;
+      if (p.lap >= 2 && p.sampleIndex >= 10 && p.sampleIndex <= 22 && speed > 38 && p.position <= 5) break;
       if (p.finished) break;
     }
     return finishStage(race, marks, particles);
