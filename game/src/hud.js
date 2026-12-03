@@ -4,7 +4,7 @@
 
 import { CAR_DEFS, statBarFraction } from "./cars.js";
 import { speedKmh } from "./physics.js";
-import { currentLapTime, formatGap, formatTime } from "./race.js";
+import { currentLapTime, formatGap, formatTime, pointsForPosition } from "./race.js";
 import { buildTrackSpline, getTrackDef } from "./tracks.js";
 
 const PANEL = "rgba(10,18,32,0.78)";
@@ -53,6 +53,19 @@ export function drawLapPanel(ctx, race, view) {
   ctx.font = "bold 20px Arial";
   ctx.fillStyle = "#9fb4cc";
   ctx.fillText("/8", 206, 102);
+  // Final-lap chip stays up for the whole last lap, long after the
+  // centre banner has faded.
+  if (race.phase === "racing" && race.player.lap >= race.totalLaps && !race.player.finished) {
+    ctx.fillStyle = "#e33f36";
+    ctx.beginPath();
+    ctx.roundRect(18, 128, 252, 32, 8);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 19px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText("FINAL LAP", 144, 151);
+    ctx.textAlign = "left";
+  }
   void view;
 }
 
@@ -182,9 +195,45 @@ function drawGoFlash(ctx, view) {
   ctx.fillRect(0, 0, view.width, view.height);
 }
 
+function drawCheckeredFlag(ctx, x, y, scale, flip) {
+  const cell = 9 * scale;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(flip ? -1 : 1, 1);
+  ctx.strokeStyle = "#e8edf4";
+  ctx.lineWidth = 3 * scale;
+  ctx.beginPath();
+  ctx.moveTo(0, -34 * scale);
+  ctx.lineTo(0, 40 * scale);
+  ctx.stroke();
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 5; c++) {
+      ctx.fillStyle = (r + c) % 2 === 0 ? "#ffffff" : "#101216";
+      const wave = Math.sin(c * 1.1) * 2.2 * scale;
+      ctx.fillRect(2 * scale + c * cell, -34 * scale + r * cell + wave, cell, cell);
+    }
+  }
+  ctx.restore();
+}
+
 export function drawCenterMessage(ctx, message, view) {
   ctx.textAlign = "center";
   ctx.font = "bold 64px Arial";
+  const textWidth = ctx.measureText(message).width;
+  if (message === "FINAL LAP") {
+    // Checkered band behind the words, flags either side.
+    const bandW = textWidth + 90;
+    const bx = view.width / 2 - bandW / 2;
+    const cell = 13;
+    for (let r = 0; r < 2; r++) {
+      for (let c = 0; c < Math.floor(bandW / cell); c++) {
+        ctx.fillStyle = (r + c) % 2 === 0 ? "rgba(255,255,255,0.92)" : "rgba(16,18,22,0.92)";
+        ctx.fillRect(bx + c * cell, 244 + r * cell, cell, cell);
+      }
+    }
+    drawCheckeredFlag(ctx, view.width / 2 - textWidth / 2 - 66, 300, 1, false);
+    drawCheckeredFlag(ctx, view.width / 2 + textWidth / 2 + 66, 300, 1, true);
+  }
   ctx.lineWidth = 8;
   ctx.strokeStyle = "rgba(8,14,24,0.85)";
   ctx.strokeText(message, view.width / 2, 300);
@@ -211,48 +260,175 @@ export function drawPauseOverlay(ctx, view) {
   ctx.fillText("P / Esc to resume · R reset car · M mute", view.width / 2, view.height / 2 + 16);
 }
 
-export function drawResultsScreen(ctx, race, view) {
+// Celebration fireworks: deterministic bursts driven by the results
+// screen's own clock, so the party never needs extra state.
+function drawFireworks(ctx, time) {
+  const centers = [[170, 105], [1110, 95], [640, 62], [330, 58], [950, 140], [80, 210], [1200, 220]];
+  const colors = ["#ffd23c", "#37e0ff", "#ff5a8a", "#3ddc78", "#f2b21b"];
+  centers.forEach(([cx, cy], burst) => {
+    const phase = (time * 0.42 + burst * 0.23) % 1;
+    const radius = 12 + phase * 78;
+    ctx.strokeStyle = colors[burst % colors.length];
+    ctx.globalAlpha = Math.max(0, 1 - phase) * 0.9;
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2 + burst;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * radius * 0.72, cy + Math.sin(a) * radius * 0.72);
+      ctx.lineTo(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  });
+}
+
+function drawConfetti(ctx, time, view) {
+  const colors = ["#e33f36", "#ffd23c", "#37e0ff", "#3ddc78", "#f2f2f2", "#d63a7a"];
+  for (let i = 0; i < 80; i++) {
+    const fall = 42 + (i % 5) * 15;
+    const x = (i * 137) % view.width;
+    const y = ((i * 89 + time * fall) % (view.height + 30)) - 15;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(time * 2.2 + i * 1.7);
+    ctx.fillStyle = colors[i % colors.length];
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(-4, -2, 8, 4);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawPodium(ctx, race, x, y, w, drawCarPreview) {
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#9fb4cc";
+  ctx.font = "bold 15px Arial";
+  ctx.fillText("PODIUM", x + w / 2, y);
+  const steps = [
+    { place: 2, cx: x + w * 0.22, h: 52, color: "#c8d2de" },
+    { place: 1, cx: x + w * 0.5, h: 84, color: "#ffd23c" },
+    { place: 3, cx: x + w * 0.78, h: 36, color: "#e0a06a" },
+  ];
+  const baseY = y + 148;
+  for (const step of steps) {
+    const row = race.results[step.place - 1];
+    if (!row) continue;
+    const car = race.cars.find((c) => c.name === row.name);
+    ctx.fillStyle = step.color;
+    ctx.fillRect(step.cx - 52, baseY - step.h, 104, step.h);
+    ctx.strokeStyle = "rgba(8,14,24,0.5)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(step.cx - 52, baseY - step.h, 104, step.h);
+    ctx.fillStyle = "#14202f";
+    ctx.font = "bold 30px Arial";
+    ctx.fillText(String(step.place), step.cx, baseY - step.h / 2 + 11);
+    if (car && drawCarPreview) drawCarPreview(ctx, car.def, step.cx, baseY - step.h - 20, 8.2);
+    ctx.fillStyle = row.isPlayer ? ACCENT : TEXT;
+    ctx.font = "bold 15px Arial";
+    ctx.fillText(row.name, step.cx, baseY + 22);
+    ctx.font = "13px Arial";
+    ctx.fillStyle = "#9fb4cc";
+    ctx.fillText(formatTime(row.totalTime), step.cx, baseY + 40);
+  }
+}
+
+export function drawResultsScreen(ctx, race, view, drawCarPreview) {
   ctx.fillStyle = "rgba(6,10,18,0.72)";
   ctx.fillRect(0, 0, view.width, view.height);
-  const w = 640;
-  const h = 520;
+  const time = race.celebrationTime || 0;
+  drawFireworks(ctx, time);
+  const w = 1020;
+  const h = 584;
   const x = view.width / 2 - w / 2;
   const y = view.height / 2 - h / 2;
   panel(ctx, x, y, w, h);
+  // Waving checkered strip along the panel's top edge.
+  const cell = 17;
+  for (let c = 0; c < Math.floor(w / cell); c++) {
+    const wave = Math.sin(time * 3 + c * 0.55) * 2.4;
+    ctx.fillStyle = c % 2 === 0 ? "#ffffff" : "#101216";
+    ctx.fillRect(x + 8 + c * cell, y + 8 + wave, cell, cell);
+  }
   ctx.textAlign = "center";
   ctx.fillStyle = ACCENT;
-  ctx.font = "bold 38px Arial";
-  ctx.fillText("RACE RESULTS", view.width / 2, y + 54);
+  ctx.font = "bold 40px Arial";
+  ctx.fillText("RACE RESULTS", view.width / 2, y + 66);
   ctx.font = "19px Arial";
   ctx.fillStyle = "#c8d6ea";
-  ctx.fillText(race.track.def.name + " · " + race.totalLaps + " laps", view.width / 2, y + 84);
+  const roundText = race.championshipRound ? " · Championship round " + race.championshipRound + " of 3" : "";
+  ctx.fillText(race.track.def.name + " · " + race.totalLaps + " laps" + roundText, view.width / 2, y + 94);
+
+  // Left: the full classification.
+  const tableX = x + 36;
   ctx.textAlign = "left";
-  ctx.font = "bold 16px Arial";
+  ctx.font = "bold 15px Arial";
   ctx.fillStyle = "#9fb4cc";
-  ctx.fillText("POS", x + 36, y + 124);
-  ctx.fillText("DRIVER", x + 100, y + 124);
-  ctx.fillText("TOTAL", x + 330, y + 124);
-  ctx.fillText("GAP", x + 450, y + 124);
-  ctx.fillText("BEST LAP", x + 530, y + 124);
+  ctx.fillText("POS", tableX, y + 134);
+  ctx.fillText("DRIVER", tableX + 58, y + 134);
+  ctx.fillText("TOTAL", tableX + 262, y + 134);
+  ctx.fillText("GAP", tableX + 368, y + 134);
+  ctx.fillText("BEST LAP", tableX + 460, y + 134);
+  ctx.fillText("PTS", tableX + 548, y + 134);
   race.results.forEach((row, i) => {
-    const ry = y + 158 + i * 36;
+    const ry = y + 168 + i * 37;
     if (row.isPlayer) {
       ctx.fillStyle = "rgba(255,210,60,0.18)";
-      ctx.fillRect(x + 24, ry - 24, w - 48, 32);
+      ctx.fillRect(tableX - 12, ry - 25, 580, 33);
     }
     ctx.font = "bold 21px Arial";
     ctx.fillStyle = row.isPlayer ? ACCENT : TEXT;
-    ctx.fillText(String(row.position), x + 42, ry);
-    ctx.fillText(row.name, x + 100, ry);
+    ctx.fillText(String(row.position), tableX + 6, ry);
+    ctx.fillText(row.name, tableX + 58, ry);
     ctx.font = "20px Arial";
-    ctx.fillText(row.finished ? formatTime(row.totalTime) : "DNF", x + 330, ry);
-    ctx.fillText(formatGap(row.gap), x + 450, ry);
-    ctx.fillText(formatTime(row.bestLap), x + 530, ry);
+    ctx.fillText(row.finished ? formatTime(row.totalTime) : "DNF", tableX + 262, ry);
+    ctx.fillText(formatGap(row.gap), tableX + 368, ry);
+    ctx.fillText(formatTime(row.bestLap), tableX + 460, ry);
+    ctx.font = "bold 20px Arial";
+    ctx.fillStyle = "#9fb4cc";
+    ctx.fillText(String(pointsForPosition(row.position)), tableX + 552, ry);
   });
-  ctx.textAlign = "center";
+
+  // Right: podium, championship table and the next round.
+  const rightX = x + 636;
+  const rightW = w - 672;
+  drawPodium(ctx, race, rightX, y + 126, rightW, drawCarPreview);
+  const standings = race.championship && race.championship.length
+    ? race.championship
+    : race.results.map((row) => ({ name: row.name, points: pointsForPosition(row.position), isPlayer: row.isPlayer }));
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#9fb4cc";
+  ctx.font = "bold 15px Arial";
+  ctx.fillText("CHAMPIONSHIP", rightX + 6, y + 332);
+  standings.forEach((entry, i) => {
+    const ry = y + 352 + i * 21;
+    if (entry.isPlayer) {
+      ctx.fillStyle = "rgba(255,210,60,0.16)";
+      ctx.fillRect(rightX, ry - 16, rightW, 21);
+    }
+    ctx.font = "bold 16px Arial";
+    ctx.fillStyle = entry.isPlayer ? ACCENT : TEXT;
+    ctx.fillText(String(i + 1), rightX + 8, ry);
+    ctx.fillText(entry.name, rightX + 38, ry);
+    ctx.textAlign = "right";
+    ctx.fillText(String(entry.points), rightX + rightW - 8, ry);
+    ctx.textAlign = "left";
+  });
+  const nextId = race.nextTrackId || "canyon";
+  const nextDef = getTrackDef(nextId);
+  const nextY = y + 352 + standings.length * 21 + 28;
+  ctx.fillStyle = "#9fb4cc";
+  ctx.font = "bold 15px Arial";
+  ctx.fillText("NEXT RACE", rightX + 6, nextY);
+  ctx.fillStyle = TEXT;
+  ctx.font = "bold 19px Arial";
+  ctx.fillText(nextDef.name, rightX + 108, nextY);
+  drawTrackMiniMap(ctx, nextId, rightX + rightW - 148, nextY - 28, 140, 54, ACCENT);
+
+  ctx.textAlign = "left";
   ctx.font = "bold 21px Arial";
   ctx.fillStyle = TEXT;
-  ctx.fillText("Enter: race again · N: next track · Esc: menu", view.width / 2, y + h - 30);
+  ctx.fillText("Enter: race again · N: next track · Esc: menu", tableX, y + h - 26);
+  drawConfetti(ctx, time, view);
 }
 
 const trackOutlineCache = new Map();

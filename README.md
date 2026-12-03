@@ -20,7 +20,9 @@ prototype, a grippy hatchback and a drift coupe.
   slipstream boost, speed-sensitive camera and synthesised engine audio
 - Full HUD: lap counter, position, km/h speedometer, lap times and a
   live minimap of the whole circuit
-- Menu with car and track select, countdown start lights, results table
+- Menu with car and track select, countdown start lights, podium
+  results with fireworks, and a three-round championship table that
+  carries points from race to race
 
 ## Controls
 

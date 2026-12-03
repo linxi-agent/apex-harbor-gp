@@ -20,7 +20,7 @@ import {
 } from "./hud.js";
 import { endInputFrame, initInput, readPlayerInput, wasPressed } from "./input.js";
 import { forwardSpeed, resetCarToTrack } from "./physics.js";
-import { createRace, updateRace } from "./race.js";
+import { applyChampionshipPoints, createRace, updateRace } from "./race.js";
 import {
   buildTrackCanvas,
   createCamera,
@@ -61,6 +61,8 @@ const game = {
   lastLights: 0,
   shotMode: null,
   frameCount: 0,
+  championship: {},
+  championshipRound: 0,
 };
 
 export function startRace(trackId, carId, laps) {
@@ -105,7 +107,7 @@ function renderFrame() {
   drawWorld(ctx, game.race, game.camera, game.trackImage, game.marks, VIEW);
   drawParticles(ctx, game.particles, game.camera, VIEW);
   drawHud(ctx, game.race, VIEW);
-  if (game.race.phase === "finished") drawResultsScreen(ctx, game.race, VIEW);
+  if (game.race.phase === "finished") drawResultsScreen(ctx, game.race, VIEW, drawCarPreview);
   else if (game.paused) drawPauseOverlay(ctx, VIEW);
 }
 
@@ -130,6 +132,15 @@ function stepRace(dt) {
   updateCamera(game.camera, race.player, dt);
   const ratio = Math.min(1, Math.abs(forwardSpeed(race.player)) / race.player.stats.topSpeed);
   updateEngineSound(game.audio, ratio, race.player.drifting, race.phase === "racing");
+  // The moment the classification is final, bank the championship
+  // points and name the next round for the results screen.
+  if (race.phase === "finished" && !race.championshipApplied) {
+    race.championshipApplied = true;
+    game.championshipRound++;
+    race.championship = applyChampionshipPoints(game.championship, race.results);
+    race.championshipRound = game.championshipRound;
+    race.nextTrackId = nextTrackId(race.track.def.id);
+  }
 }
 
 function handleRaceKeys() {
@@ -188,6 +199,11 @@ function gameLoop(timestamp) {
       }
       if (steps === 4) game.accumulator = 0;
     }
+    // The results celebration (fireworks, confetti, flag wave) keeps
+    // its own clock while the classification sits on screen.
+    if (game.race && game.race.phase === "finished") {
+      game.race.celebrationTime += dt;
+    }
   } else if (game.screen === "menu") {
     handleMenuKeys();
   }
@@ -244,17 +260,28 @@ function setupShotMode(name) {
   game.particles = staged.particles;
   game.trackImage = buildTrackCanvas(game.race.track);
   snapCamera(game.camera, game.race.player);
-  // Frame the cover shot on the finish line: the player has just crossed
-  // it, so centre the camera a little past the line with the checkered
-  // band, gantry and the chasing pack all in frame.
+  // Frame the cover shot on the final-lap battle: camera sits between
+  // the player and the leader, pulled back toward the finish line so
+  // the gantry, checkered band and grandstand share the frame.
   if (name === "cover") {
     const s0 = game.race.track.samples[0];
-    game.camera.x = s0.x + s0.tx * 24;
-    game.camera.y = s0.y + s0.ty * 24;
-    game.camera.scale = 6.8;
+    const leader = game.race.cars.find((c) => c.position === 1) || game.race.player;
+    const midX = (game.race.player.x + leader.x) / 2;
+    const midY = (game.race.player.y + leader.y) / 2;
+    // Blend toward the line so the gantry and grandstand stay in frame
+    // while the two cars fight on the right of the shot.
+    game.camera.x = (s0.x + s0.tx * 6) * 0.38 + midX * 0.62;
+    game.camera.y = (s0.y + s0.ty * 6) * 0.38 + midY * 0.62;
+    game.camera.scale = 8.3;
   }
   if (name === "drift") game.camera.scale = 6.4;
   if (name === "night") game.camera.scale = 6.0;
+  if (name === "results") {
+    const s0 = game.race.track.samples[0];
+    game.camera.x = s0.x + s0.tx * 16;
+    game.camera.y = s0.y + s0.ty * 16;
+    game.camera.scale = 6.2;
+  }
   game.screen = "race";
 }
 

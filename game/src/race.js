@@ -15,6 +15,25 @@ import { buildTrackSpline, checkpointSampleIndices, getTrackDef, gridSlotPositio
 
 export const COUNTDOWN_SECONDS = 3.6;
 
+// Championship points by finishing position, summed across the three
+// rounds of a session so every race feeds a season-long table.
+export const CHAMPIONSHIP_POINTS = [25, 18, 15, 12, 10, 8, 6, 4];
+
+export function pointsForPosition(position) {
+  return CHAMPIONSHIP_POINTS[position - 1] || 0;
+}
+
+// Adds one race's points into the running standings (name -> entry) and
+// returns the sorted table for display.
+export function applyChampionshipPoints(standings, results) {
+  for (const row of results) {
+    if (!standings[row.name]) standings[row.name] = { name: row.name, points: 0, isPlayer: row.isPlayer };
+    standings[row.name].points += pointsForPosition(row.position);
+    standings[row.name].isPlayer = row.isPlayer;
+  }
+  return Object.values(standings).sort((a, b) => b.points - a.points);
+}
+
 export function createRace(trackId, playerCarId, totalLaps) {
   const track = buildTrackSpline(getTrackDef(trackId));
   const playerDef = getCarDef(playerCarId);
@@ -52,6 +71,12 @@ export function createRace(trackId, playerCarId, totalLaps) {
     results: [],
     goFlash: 0,
     finishGrace: 0,
+    finalLapAnnounced: false,
+    celebrationTime: 0,
+    championship: null,
+    championshipRound: 0,
+    championshipApplied: false,
+    nextTrackId: null,
   };
 }
 
@@ -128,10 +153,18 @@ function completeLap(race, car) {
   }
   car.lapStartTime = race.time;
   car.lap++;
+  // The final lap is announced the moment the race leader starts it,
+  // whoever is driving, so the run to the flag always has its moment.
+  if (car.lap === race.totalLaps && car.position === 1 && !race.finalLapAnnounced) {
+    race.finalLapAnnounced = true;
+    race.message = "FINAL LAP";
+    race.messageTimer = 2.4;
+  }
   if (car.isPlayer) {
     if (car.lap === race.totalLaps) {
+      race.finalLapAnnounced = true;
       race.message = "FINAL LAP";
-      race.messageTimer = 2;
+      race.messageTimer = 2.4;
     } else if (car.lap <= race.totalLaps) {
       race.message = "LAP " + car.lap;
       race.messageTimer = 1.4;

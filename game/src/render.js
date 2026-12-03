@@ -49,6 +49,8 @@ export function buildTrackCanvas(track) {
   drawStartLine(ctx, track);
   drawBrakingBoards(ctx, track);
   drawScenery(ctx, track);
+  drawBillboards(ctx, track);
+  drawCornerFurniture(ctx, track);
   drawGrandstand(ctx, track);
   return { canvas, bounds, scale: PRERENDER_SCALE };
 }
@@ -279,7 +281,9 @@ function drawStartAreaDetail(ctx, track) {
   }
 }
 
-function drawBrakingBoards(ctx, track) {
+// The strongest curvature peak of each corner, separated so furniture
+// placed per corner never stacks on top of itself.
+function findCornerPeaks(track) {
   const { samples, count } = track;
   const peaks = [];
   for (let i = 0; i < count; i++) {
@@ -288,7 +292,6 @@ function drawBrakingBoards(ctx, track) {
     const next = Math.abs(samples[(i + 6) % count].curvature);
     if (here > 0.018 && here >= prev && here >= next) peaks.push(i);
   }
-  // Keep only the strongest peak of each corner so boards never stack.
   peaks.sort((a, b) => Math.abs(samples[b].curvature) - Math.abs(samples[a].curvature));
   const corners = [];
   for (const peak of peaks) {
@@ -298,6 +301,12 @@ function drawBrakingBoards(ctx, track) {
     });
     if (separated) corners.push(peak);
   }
+  return corners;
+}
+
+function drawBrakingBoards(ctx, track) {
+  const { samples, count } = track;
+  const corners = findCornerPeaks(track);
   ctx.font = "bold 4.6px Arial";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -316,6 +325,104 @@ function drawBrakingBoards(ctx, track) {
       ctx.fillStyle = "#20242c";
       ctx.fillText(label, x, y + 0.15);
     }
+  }
+}
+
+const BILLBOARD_SPONSORS = [
+  { text: "VELORA TYRES", bg: "#16263f", fg: "#ffd23c" },
+  { text: "HARBOR FUEL", bg: "#e33f36", fg: "#ffffff" },
+  { text: "NITRO COLA", bg: "#0e7a5f", fg: "#ffffff" },
+  { text: "APEX BANK", bg: "#f4f6f8", fg: "#16263f" },
+  { text: "TURBO TEA", bg: "#7a4fd0", fg: "#ffe9f4" },
+  { text: "ORBIT OIL", bg: "#20242c", fg: "#37e0ff" },
+];
+
+// Trackside advertising boards facing the road, placed along straights
+// and corner exits so the circuit reads as a dressed race venue.
+function drawBillboards(ctx, track) {
+  const { samples, count } = track;
+  const spots = [];
+  // Two boards on the start straight: one opposite the grandstand,
+  // one beyond it, both clear of the HUD panels.
+  spots.push({ index: 36, side: -1 });
+  spots.push({ index: 64, side: 1 });
+  for (let i = 130; i < count; i += 58) {
+    spots.push({ index: i, side: Math.floor(i / 58) % 2 === 0 ? 1 : -1 });
+  }
+  spots.forEach((spot, n) => {
+    const s = samples[spot.index % count];
+    const sponsor = BILLBOARD_SPONSORS[n % BILLBOARD_SPONSORS.length];
+    const x = s.x + s.nx * spot.side * (ROAD_HALF_WIDTH + RUNOFF_WIDTH + 6.5);
+    const y = s.y + s.ny * spot.side * (ROAD_HALF_WIDTH + RUNOFF_WIDTH + 6.5);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.atan2(s.ty, s.tx));
+    // Support posts and panel shadow.
+    ctx.fillStyle = "rgba(0,0,0,0.22)";
+    ctx.fillRect(-8.4, -2.2, 17.6, 5.6);
+    ctx.fillStyle = "#3c4656";
+    ctx.fillRect(-6.4, -3.4, 0.9, 2.2);
+    ctx.fillRect(5.5, -3.4, 0.9, 2.2);
+    ctx.fillStyle = sponsor.bg;
+    ctx.strokeStyle = "rgba(8,12,20,0.65)";
+    ctx.lineWidth = 0.35;
+    ctx.fillRect(-9, -3.1, 18, 5.4);
+    ctx.strokeRect(-9, -3.1, 18, 5.4);
+    ctx.fillStyle = sponsor.fg;
+    ctx.font = "bold 3.1px Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(sponsor.text, 0, -0.35);
+    ctx.restore();
+  });
+}
+
+// Marshal posts and red/white tire stacks guarding each corner apex.
+function drawCornerFurniture(ctx, track) {
+  const { samples } = track;
+  for (const corner of findCornerPeaks(track)) {
+    const sign = Math.sign(samples[corner].curvature) || 1;
+    const s = samples[corner];
+    // Tire stacks on the outside of the apex.
+    for (const along of [-4, 0, 4]) {
+      const idx = ((corner + along) % track.count + track.count) % track.count;
+      const cs = samples[idx];
+      const x = cs.x + cs.nx * -sign * (ROAD_HALF_WIDTH + RUNOFF_WIDTH + 2.2);
+      const y = cs.y + cs.ny * -sign * (ROAD_HALF_WIDTH + RUNOFF_WIDTH + 2.2);
+      for (let k = 0; k < 3; k++) {
+        ctx.fillStyle = k % 2 === 0 ? "#e33f36" : "#f4f6f8";
+        ctx.strokeStyle = "rgba(10,14,22,0.5)";
+        ctx.lineWidth = 0.22;
+        ctx.beginPath();
+        ctx.arc(x, y - k * 0.5, 1.3 - k * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    // Marshal post just past the apex: hut, orange roof, flag pole.
+    const postIdx = (corner + 9) % track.count;
+    const ps = samples[postIdx];
+    const px = ps.x + ps.nx * -sign * (ROAD_HALF_WIDTH + RUNOFF_WIDTH + 4.6);
+    const py = ps.y + ps.ny * -sign * (ROAD_HALF_WIDTH + RUNOFF_WIDTH + 4.6);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(Math.atan2(ps.ty, ps.tx));
+    ctx.fillStyle = "rgba(0,0,0,0.2)";
+    ctx.fillRect(-2.4, -1.6, 5.4, 4.4);
+    ctx.fillStyle = "#f4f6f8";
+    ctx.fillRect(-2.6, -2, 5.2, 4);
+    ctx.fillStyle = "#e8762b";
+    ctx.fillRect(-3, -2.5, 6, 1.5);
+    ctx.strokeStyle = "#e8edf4";
+    ctx.lineWidth = 0.3;
+    ctx.beginPath();
+    ctx.moveTo(3.4, 2);
+    ctx.lineTo(3.4, -3.4);
+    ctx.stroke();
+    ctx.fillStyle = "#ffd23c";
+    ctx.fillRect(3.4, -3.4, 2.2, 1.4);
+    ctx.restore();
+    void s;
   }
 }
 
@@ -440,21 +547,63 @@ function drawGrandstand(ctx, track) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(Math.atan2(s.ty, s.tx));
-  ctx.fillStyle = track.def.theme.night ? "#232f52" : "#d8dee6";
-  ctx.fillRect(-26, -6, 52, 12);
-  ctx.fillStyle = track.def.theme.night ? "#2e3d68" : "#aeb9c6";
-  ctx.fillRect(-26, -6, 52, 3);
+  const night = track.def.theme.night;
+  // Main block with tiered seating bands.
+  ctx.fillStyle = night ? "#232f52" : "#d8dee6";
+  ctx.fillRect(-28, -6.5, 56, 13);
+  ctx.fillStyle = night ? "#2e3d68" : "#aeb9c6";
+  ctx.fillRect(-28, -6.5, 56, 3.2);
+  ctx.fillStyle = night ? "#1b2440" : "#c3ccd8";
+  ctx.fillRect(-28, -0.5, 56, 2.4);
+  // Roof canopy on slim supports, with a red fascia strip.
+  ctx.fillStyle = night ? "#16203c" : "#8fa0b5";
+  ctx.fillRect(-29.5, -9.6, 59, 2.6);
+  ctx.fillStyle = "#e33f36";
+  ctx.fillRect(-29.5, -7.4, 59, 0.9);
+  ctx.strokeStyle = "rgba(10,14,22,0.45)";
+  ctx.lineWidth = 0.35;
+  for (const px of [-26, -13, 0, 13, 26]) {
+    ctx.beginPath();
+    ctx.moveTo(px, -7);
+    ctx.lineTo(px, -3.4);
+    ctx.stroke();
+  }
+  // Flags flying from the roofline.
+  const flagColors = ["#e33f36", "#ffd23c", "#2b6fd6", "#2fae5f", "#f4f6f8"];
+  flagColors.forEach((color, i) => {
+    const fx = -22 + i * 11;
+    ctx.strokeStyle = "#e8edf4";
+    ctx.lineWidth = 0.3;
+    ctx.beginPath();
+    ctx.moveTo(fx, -9.6);
+    ctx.lineTo(fx, -13.4);
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(fx, -13.4);
+    ctx.lineTo(fx + 3.4, -12.6);
+    ctx.lineTo(fx, -11.8);
+    ctx.closePath();
+    ctx.fill();
+  });
+  // Crowd: shirt dots with head dots, packed into the tiers.
+  const rand = seededRandom(77);
+  const colors = ["#e33f36", "#f2b21b", "#2b6fd6", "#f4f6f8", "#2fae5f", "#d63a7a"];
+  for (let i = 0; i < 230; i++) {
+    const cx = -27 + rand() * 54;
+    const cy = -2.8 + rand() * 8.6;
+    ctx.fillStyle = colors[Math.floor(rand() * colors.length)];
+    ctx.fillRect(cx, cy, 1.15, 1.15);
+    ctx.fillStyle = "#f2c9a0";
+    ctx.beginPath();
+    ctx.arc(cx + 0.57, cy - 0.35, 0.34, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.strokeStyle = "rgba(10,14,22,0.4)";
   ctx.lineWidth = 0.4;
-  ctx.strokeRect(-26, -6, 52, 12);
+  ctx.strokeRect(-28, -6.5, 56, 13);
   ctx.fillStyle = "#e33f36";
-  ctx.fillRect(-26, 4.6, 52, 1.4);
-  const rand = seededRandom(77);
-  const colors = ["#e33f36", "#f2b21b", "#2b6fd6", "#f4f6f8", "#2fae5f"];
-  for (let i = 0; i < 130; i++) {
-    ctx.fillStyle = colors[Math.floor(rand() * colors.length)];
-    ctx.fillRect(-25 + rand() * 50, -2.5 + rand() * 7.5, 1.1, 1.1);
-  }
+  ctx.fillRect(-28, 5.2, 56, 1.3);
   ctx.restore();
 }
 
@@ -473,7 +622,7 @@ export function drawWorld(ctx, race, camera, trackImage, marks, view) {
   }
   const sorted = [...race.cars].sort((a, b) => (a.isPlayer ? 1 : 0) - (b.isPlayer ? 1 : 0));
   for (const car of sorted) drawCar(ctx, car);
-  drawGantry(ctx, race.track);
+  drawGantry(ctx, race.track, race);
   ctx.restore();
   if (race.track.def.theme.night) drawNightLighting(ctx, race, camera, view);
 }
@@ -483,13 +632,18 @@ export function drawCar(ctx, car) {
   ctx.save();
   ctx.translate(car.x, car.y);
   ctx.rotate(car.heading);
-  // Shadow
-  ctx.fillStyle = "rgba(0,0,0,0.32)";
+  // Soft two-layer shadow so the car sits on the road, not in it.
+  ctx.fillStyle = "rgba(0,0,0,0.16)";
   ctx.beginPath();
-  ctx.ellipse(0.35, 0.5, CAR_LENGTH * 0.52, CAR_WIDTH * 0.58, 0, 0, Math.PI * 2);
+  ctx.ellipse(0.55, 0.75, CAR_LENGTH * 0.58, CAR_WIDTH * 0.66, 0, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = "rgba(0,0,0,0.3)";
+  ctx.beginPath();
+  ctx.ellipse(0.3, 0.45, CAR_LENGTH * 0.52, CAR_WIDTH * 0.56, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (car.inSlipstream) drawBoostFlame(ctx, car);
   drawWheels(ctx, car);
-  drawCarBody(ctx, def);
+  drawCarBody(ctx, car);
   ctx.restore();
   if (car.isPlayer) {
     ctx.save();
@@ -527,7 +681,33 @@ function drawWheels(ctx, car) {
   }
 }
 
-function drawCarBody(ctx, def) {
+// Slipstream boost flame licking from the exhausts while the tow lasts.
+function drawBoostFlame(ctx, car) {
+  const L = CAR_LENGTH / 2;
+  const speed = Math.hypot(car.vx, car.vy);
+  const flicker = 0.8 + ((Math.sin(car.x * 12.7 + car.y * 7.3) + 1) / 2) * 0.55;
+  const flameLen = (2.4 + Math.min(3.2, speed * 0.045)) * flicker;
+  for (const side of [-0.62, 0.62]) {
+    const grad = ctx.createLinearGradient(-L, side, -L - flameLen, side);
+    grad.addColorStop(0, "rgba(220,250,255,1)");
+    grad.addColorStop(0.4, "rgba(55,224,255,0.9)");
+    grad.addColorStop(1, "rgba(55,120,255,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(-L + 0.1, side - 0.44);
+    ctx.lineTo(-L - flameLen, side);
+    ctx.lineTo(-L + 0.1, side + 0.44);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = "rgba(120,230,255,0.4)";
+  ctx.beginPath();
+  ctx.ellipse(-L - flameLen * 0.4, 0, flameLen * 0.6, 1.45, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawCarBody(ctx, car) {
+  const def = car.def;
   const L = CAR_LENGTH / 2;
   const W = CAR_WIDTH / 2;
   ctx.fillStyle = def.body;
@@ -600,15 +780,26 @@ function drawCarBody(ctx, def) {
     ctx.arc(L * 0.88, side * W * 0.52, 0.3, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.fillStyle = "#e33f36";
+  // Tail lights flare with a halo while the driver is on the brakes.
+  const braking = car.input && car.input.brake > 0.05;
   for (const side of [-1, 1]) {
+    if (braking) {
+      const glow = ctx.createRadialGradient(-L * 0.95, side * W * 0.55, 0.1, -L * 0.95, side * W * 0.55, 1.5);
+      glow.addColorStop(0, "rgba(255,70,55,0.75)");
+      glow.addColorStop(1, "rgba(255,70,55,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(-L * 0.95, side * W * 0.55, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = braking ? "#ff5a4a" : "#e33f36";
     ctx.beginPath();
-    ctx.arc(-L * 0.92, side * W * 0.55, 0.26, 0, Math.PI * 2);
+    ctx.arc(-L * 0.92, side * W * 0.55, braking ? 0.34 : 0.26, 0, Math.PI * 2);
     ctx.fill();
   }
 }
 
-export function drawGantry(ctx, track) {
+export function drawGantry(ctx, track, race) {
   const s = track.samples[0];
   ctx.save();
   ctx.translate(s.x, s.y);
@@ -650,14 +841,24 @@ export function drawGantry(ctx, track) {
   ctx.fillStyle = "#e33f36";
   ctx.fillRect(-2.8, -span, 5.6, 0.8);
   ctx.fillRect(-2.8, span - 0.8, 5.6, 0.8);
-  // Start lights row on the banner's leading edge.
+  // Start lights row on the banner's leading edge: reds count up during
+  // the countdown, flash green at GO, then sit dark while racing.
   ctx.fillStyle = "#141a24";
   ctx.fillRect(1.55, -4.4, 1.2, 8.8);
   for (let i = 0; i < 5; i++) {
-    ctx.fillStyle = "#e33f36";
+    let lamp = "#3a4356";
+    if (race && race.phase === "countdown" && i < race.lightsOn) lamp = "#e33f36";
+    else if (race && race.goFlash > 0) lamp = "#3ddc78";
+    ctx.fillStyle = lamp;
     ctx.beginPath();
     ctx.arc(2.15, -3.2 + i * 1.6, 0.52, 0, Math.PI * 2);
     ctx.fill();
+    if (lamp !== "#3a4356") {
+      ctx.fillStyle = lamp === "#3ddc78" ? "rgba(61,220,120,0.3)" : "rgba(227,63,54,0.3)";
+      ctx.beginPath();
+      ctx.arc(2.15, -3.2 + i * 1.6, 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -696,13 +897,18 @@ export function spawnParticle(system, particle) {
 export function emitCarParticles(system, car, dt) {
   const speed = Math.hypot(car.vx, car.vy);
   if (car.drifting) {
-    spawnParticle(system, {
-      x: car.x - Math.cos(car.heading) * 1.8,
-      y: car.y - Math.sin(car.heading) * 1.8,
-      vx: -car.vx * 0.12 + (Math.random() - 0.5) * 2,
-      vy: -car.vy * 0.12 + (Math.random() - 0.5) * 2,
-      life: 0.7, maxLife: 0.7, size: 1.1, grow: 3.2, color: "210,210,215", alpha: 0.4,
-    });
+    // Twin plumes from both rear wheels, thick enough to read at a glance.
+    const cos = Math.cos(car.heading);
+    const sin = Math.sin(car.heading);
+    for (const side of [-1.1, 1.1]) {
+      spawnParticle(system, {
+        x: car.x - cos * 1.9 - sin * side,
+        y: car.y - sin * 1.9 + cos * side,
+        vx: -car.vx * 0.1 + (Math.random() - 0.5) * 2.4,
+        vy: -car.vy * 0.1 + (Math.random() - 0.5) * 2.4,
+        life: 0.85, maxLife: 0.85, size: 1.25, grow: 3.8, color: "215,215,220", alpha: 0.46,
+      });
+    }
   }
   if (car.surface !== "road" && speed > 8) {
     spawnParticle(system, {
@@ -712,13 +918,15 @@ export function emitCarParticles(system, car, dt) {
       life: 0.55, maxLife: 0.55, size: 0.9, grow: 2.6, color: "196,164,110", alpha: 0.45,
     });
   }
-  if (speed > 42 && car.isPlayer) {
-    spawnParticle(system, {
-      x: car.x + (Math.random() - 0.5) * 30,
-      y: car.y + (Math.random() - 0.5) * 30,
-      vx: -car.vx * 0.9, vy: -car.vy * 0.9,
-      life: 0.22, maxLife: 0.22, size: 0.16, grow: 0, color: "255,255,255", alpha: 0.5, streak: true,
-    });
+  if (speed > 40 && car.isPlayer) {
+    for (let i = 0; i < 2; i++) {
+      spawnParticle(system, {
+        x: car.x + (Math.random() - 0.5) * 34,
+        y: car.y + (Math.random() - 0.5) * 34,
+        vx: -car.vx * 0.9, vy: -car.vy * 0.9,
+        life: 0.24, maxLife: 0.24, size: 0.16, grow: 0, color: "255,255,255", alpha: 0.55, streak: true,
+      });
+    }
   }
   void dt;
 }
